@@ -247,7 +247,12 @@ class GuildPlayer:
                         continue
                     break
             except (MediaError, discord.ClientException, OSError, TimeoutError) as exc:
-                logger.warning("No se pudo reproducir %s: %s", track.webpage_url, exc)
+                logger.warning(
+                    "No se pudo reproducir %s: %s",
+                    track.webpage_url,
+                    exc,
+                    exc_info=exc,
+                )
                 await self._notify(playback_failed_message(track.title))
             except Exception:
                 logger.exception("Fallo inesperado al reproducir %s", track.webpage_url)
