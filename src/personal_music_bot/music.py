@@ -94,7 +94,10 @@ class Music(commands.Cog):
             int,
             tuple[tuple[int, str | None], float],
         ] = {}
-        self.resolver = MediaResolver(settings.max_playlist_items)
+        self.resolver = MediaResolver(
+            settings.max_playlist_items,
+            cookies_file=settings.youtube_cookies_file,
+        )
         self.statistics = StatisticsStore(settings.stats_database_path)
         logger.info(
             "Las estadisticas de Arturo se guardan en %s",
