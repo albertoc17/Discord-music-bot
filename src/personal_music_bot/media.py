@@ -25,6 +25,7 @@ class Track:
 class Stream:
     url: str
     title: str
+    http_headers: dict[str, str]
 
 
 class MediaResolver:
@@ -95,7 +96,17 @@ class MediaResolver:
         stream_url = info.get("url")
         if not stream_url:
             raise MediaError(f"No encontre una fuente de audio para **{track.title}**.")
-        return Stream(url=stream_url, title=info.get("title") or track.title)
+        raw_headers = info.get("http_headers")
+        http_headers = (
+            {str(name): str(value) for name, value in raw_headers.items()}
+            if isinstance(raw_headers, dict)
+            else {}
+        )
+        return Stream(
+            url=stream_url,
+            title=info.get("title") or track.title,
+            http_headers=http_headers,
+        )
 
     @staticmethod
     def _extract(query: str, options: dict[str, Any]) -> dict[str, Any]:

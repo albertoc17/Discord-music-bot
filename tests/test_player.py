@@ -1,11 +1,33 @@
 import asyncio
+import shlex
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from personal_music_bot import player as player_module
-from personal_music_bot.media import Track
-from personal_music_bot.player import GuildPlayer
+from personal_music_bot.media import Stream, Track
+from personal_music_bot.player import GuildPlayer, _ffmpeg_before_options
+
+
+def test_ffmpeg_before_options_include_http_headers_as_one_argument() -> None:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)",
+        "Referer": "https://example.com/it's-a-test",
+    }
+
+    args = shlex.split(_ffmpeg_before_options(headers))
+
+    assert args == [
+        "-reconnect",
+        "1",
+        "-reconnect_streamed",
+        "1",
+        "-reconnect_delay_max",
+        "5",
+        "-headers",
+        "User-Agent: Mozilla/5.0 (X11; Linux x86_64)\r\n"
+        "Referer: https://example.com/it's-a-test\r\n",
+    ]
 
 
 @pytest.mark.asyncio
@@ -15,7 +37,13 @@ async def test_notification_failure_preserves_playback(
     monkeypatch, error_type, failed_callback
 ) -> None:
     resolver = MagicMock()
-    resolver.stream_for = AsyncMock(return_value=MagicMock(url="https://example.com/audio"))
+    resolver.stream_for = AsyncMock(
+        return_value=Stream(
+            url="https://example.com/audio",
+            title="Song",
+            http_headers={"User-Agent": "Test agent"},
+        )
+    )
     player = GuildPlayer(1, resolver, "ffmpeg", 0.7, 300)
     voice = MagicMock()
     voice.is_connected.return_value = True
@@ -56,6 +84,11 @@ async def test_notification_failure_preserves_playback(
         voice.play.assert_called_once()
         voice.stop.assert_not_called()
         assert len(messages) == 1
+        ffmpeg_call = player_module.discord.FFmpegPCMAudio.call_args
+        assert shlex.split(ffmpeg_call.kwargs["before_options"])[-2:] == [
+            "-headers",
+            "User-Agent: Test agent\r\n",
+        ]
 
         voice.play.call_args.kwargs["after"](None)
         await asyncio.wait_for(playback_finished.wait(), timeout=2)

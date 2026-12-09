@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import shlex
 from collections import deque
 from collections.abc import Awaitable, Callable
 
@@ -27,6 +28,25 @@ RANDOM_EVENT_CHANCE = 0.05
 RANDOM_EVENT_MIN_DELAY = 20
 RANDOM_EVENT_MAX_DELAY = 120
 STREAM_RESOLUTION_TIMEOUT_SECONDS = 45
+FFMPEG_RECONNECT_OPTIONS = (
+    "-reconnect",
+    "1",
+    "-reconnect_streamed",
+    "1",
+    "-reconnect_delay_max",
+    "5",
+)
+
+
+def _ffmpeg_before_options(http_headers: dict[str, str]) -> str:
+    """Build input options while keeping yt-dlp's headers in one FFmpeg argument."""
+    args = list(FFMPEG_RECONNECT_OPTIONS)
+    if http_headers:
+        header_block = "".join(
+            f"{name}: {value}\r\n" for name, value in http_headers.items()
+        )
+        args.extend(("-headers", header_block))
+    return shlex.join(args)
 
 
 class GuildPlayer:
@@ -206,7 +226,7 @@ class GuildPlayer:
                     discord.FFmpegPCMAudio(
                         stream.url,
                         executable=self.ffmpeg_executable,
-                        before_options="-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
+                        before_options=_ffmpeg_before_options(stream.http_headers),
                         options=f"-vn -b:a {self.audio_bitrate}",
                     ),
                     volume=self.volume,
