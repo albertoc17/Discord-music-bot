@@ -29,8 +29,9 @@ class Stream:
 
 
 class MediaResolver:
-    def __init__(self, max_playlist_items: int) -> None:
+    def __init__(self, max_playlist_items: int, cookies_file: str | None = None) -> None:
         self.max_playlist_items = max_playlist_items
+        self.cookies_file = cookies_file
         self._search_options: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
@@ -46,6 +47,9 @@ class MediaResolver:
             "format": "bestaudio/best",
             "noplaylist": True,
         }
+        if self.cookies_file:
+            self._search_options["cookiefile"] = self.cookies_file
+            self._stream_options["cookiefile"] = self.cookies_file
 
     async def search(
         self, query: str, requester_id: int, requester_name: str

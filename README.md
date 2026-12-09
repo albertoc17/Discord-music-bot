@@ -143,4 +143,19 @@ pytest
 python -m pip install --upgrade "yt-dlp[default]"
 ```
 
+Si YouTube responde `Sign in to confirm you're not a bot`, se puede configurar un
+archivo de cookies en formato Netscape sin subirlo al repositorio. Copia el archivo
+al servidor en una ruta protegida, limita sus permisos al usuario del servicio y
+define `YOUTUBE_COOKIES_FILE` en el `.env`, por ejemplo:
+
+```dotenv
+YOUTUBE_COOKIES_FILE=/etc/discord-music-bot/youtube-cookies.txt
+```
+
+El archivo contiene credenciales de sesión: no lo compartas ni lo guardes en Git.
+Usar cookies de una cuenta de YouTube puede exponer esa cuenta a restricciones o
+suspensión; considera una cuenta dedicada y revisa la guía oficial de
+[yt-dlp sobre cookies](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp).
+Reinicia el servicio después de cambiar el `.env`.
+
 Usa el bot respetando las condiciones del servicio de cada fuente y solo con contenido que tengas derecho a reproducir.
