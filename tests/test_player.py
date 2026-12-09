@@ -6,7 +6,11 @@ import pytest
 
 from personal_music_bot import player as player_module
 from personal_music_bot.media import Stream, Track
-from personal_music_bot.player import GuildPlayer, _ffmpeg_before_options
+from personal_music_bot.player import (
+    GuildPlayer,
+    _ffmpeg_before_options,
+    _stream_availability_delay,
+)
 
 
 def test_ffmpeg_before_options_include_http_headers_as_one_argument() -> None:
@@ -28,6 +32,12 @@ def test_ffmpeg_before_options_include_http_headers_as_one_argument() -> None:
         "User-Agent: Mozilla/5.0 (X11; Linux x86_64)\r\n"
         "Referer: https://example.com/it's-a-test\r\n",
     ]
+
+
+def test_stream_availability_delay_waits_until_source_is_ready() -> None:
+    assert _stream_availability_delay(None, now=1_800_000_000) == 0
+    assert _stream_availability_delay(1_799_999_999, now=1_800_000_000) == 0
+    assert _stream_availability_delay(1_800_000_005, now=1_800_000_000) == 5
 
 
 @pytest.mark.asyncio

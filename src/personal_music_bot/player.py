@@ -4,6 +4,7 @@ import asyncio
 import logging
 import random
 import shlex
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 
@@ -47,6 +48,13 @@ def _ffmpeg_before_options(http_headers: dict[str, str]) -> str:
         )
         args.extend(("-headers", header_block))
     return shlex.join(args)
+
+
+def _stream_availability_delay(available_at: int | None, *, now: float | None = None) -> int:
+    if available_at is None:
+        return 0
+    current_time = time.time() if now is None else now
+    return max(0, available_at - int(current_time))
 
 
 class GuildPlayer:
@@ -222,6 +230,16 @@ class GuildPlayer:
                     self.resolver.stream_for(track),
                     timeout=STREAM_RESOLUTION_TIMEOUT_SECONDS,
                 )
+                availability_delay = _stream_availability_delay(stream.available_at)
+                if availability_delay:
+                    logger.debug(
+                        "Esperando %ss antes de abrir la fuente de %s",
+                        availability_delay,
+                        track.webpage_url,
+                    )
+                    await asyncio.sleep(availability_delay)
+                if self._cancel_current:
+                    continue
                 source = discord.PCMVolumeTransformer(
                     discord.FFmpegPCMAudio(
                         stream.url,
@@ -231,9 +249,6 @@ class GuildPlayer:
                     ),
                     volume=self.volume,
                 )
-                if self._cancel_current:
-                    source.cleanup()
-                    continue
                 loop = asyncio.get_running_loop()
 
                 def after_playback(

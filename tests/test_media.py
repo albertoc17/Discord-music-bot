@@ -17,6 +17,7 @@ async def test_stream_for_preserves_http_headers(monkeypatch) -> None:
             "User-Agent": "Mozilla/5.0",
             "Referer": "https://example.com/",
         },
+        "available_at": 1_800_000_005,
     }
     monkeypatch.setattr(resolver, "_extract", lambda _query, _options: info)
 
@@ -25,4 +26,5 @@ async def test_stream_for_preserves_http_headers(monkeypatch) -> None:
     assert stream.url == info["url"]
     assert stream.title == info["title"]
     assert stream.http_headers == info["http_headers"]
+    assert stream.available_at == info["available_at"]
 

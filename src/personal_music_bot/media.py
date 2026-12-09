@@ -26,6 +26,7 @@ class Stream:
     url: str
     title: str
     http_headers: dict[str, str]
+    available_at: int | None = None
 
 
 class MediaResolver:
@@ -106,10 +107,17 @@ class MediaResolver:
             if isinstance(raw_headers, dict)
             else {}
         )
+        raw_available_at = info.get("available_at")
+        available_at = (
+            int(raw_available_at)
+            if isinstance(raw_available_at, (int, float))
+            else None
+        )
         return Stream(
             url=stream_url,
             title=info.get("title") or track.title,
             http_headers=http_headers,
+            available_at=available_at,
         )
 
     @staticmethod
