@@ -138,3 +138,46 @@ async def test_without_message_content_never_matches_empty_attachment_data(clean
     channel.history.assert_not_called()
     result = interaction.edit_original_response.call_args.kwargs["content"]
     assert "Message Content Intent" in result
+
+
+@pytest.mark.parametrize("use_link", [True, False], ids=["message-link", "user-id"])
+async def test_cleanup_filters_author_who_left_the_guild(cleanup, use_link) -> None:
+    admin, interaction, channel, flags = cleanup
+    flags.gateway_message_content_limited = False
+    departing_bot = SimpleNamespace(id=123456789012345678, bot=True)
+    reference = message(12, days_old=40, author=departing_bot)
+    another_bot = message(13, author=SimpleNamespace(id=5, bot=True))
+    channel.fetch_message = AsyncMock(return_value=reference)
+    channel.history = Mock(side_effect=[history(another_bot, reference), history(reference)])
+
+    author_reference = reference.jump_url if use_link else str(departing_bot.id)
+    await admin.clean.callback(admin, interaction, referencia_autor=author_reference)
+
+    if use_link:
+        channel.fetch_message.assert_awaited_once_with(reference.id)
+    else:
+        channel.fetch_message.assert_not_awaited()
+    admin.bot.application_info.assert_not_awaited()
+    view = interaction.edit_original_response.call_args.kwargs["view"]
+    await view.confirm.callback(interaction)
+
+    reference.delete.assert_awaited_once()
+    another_bot.delete.assert_not_awaited()
+    assert f"referencia_autor:{departing_bot.id}" in (
+        interaction.edit_original_response.call_args.kwargs["content"]
+    )
+
+
+async def test_author_reference_must_link_to_the_selected_channel(cleanup) -> None:
+    admin, interaction, channel, _ = cleanup
+    channel.fetch_message = AsyncMock()
+
+    await admin.clean.callback(
+        admin, interaction, referencia_autor="https://discord.com/channels/3/99/12"
+    )
+
+    channel.fetch_message.assert_not_awaited()
+    channel.history.assert_not_called()
+    assert "del canal que vas a limpiar" in (
+        interaction.edit_original_response.call_args.kwargs["content"]
+    )

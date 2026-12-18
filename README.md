@@ -94,13 +94,16 @@ fijados y los mensajes de sistema se conservan.
 
 - `texto` busca una frase literal sin distinguir mayúsculas.
 - `autor` selecciona a quien escribió el mensaje.
+- `referencia_autor` acepta el enlace a un mensaje del autor en el canal elegido
+  o su ID de usuario. Funciona aunque el autor ya no esté en el servidor.
 - `bots` y `adjuntos` permiten elegir **Sí** o **No**.
 - `canal` permite elegir otro canal de texto. Por defecto se usa el actual.
 - `revisar` define cuántos mensajes recientes buscar, entre 1 y 1000 (100 por defecto).
 - `maximo` limita el borrado a entre 1 y 100 coincidencias (100 por defecto).
 
-Indica al menos uno de los cuatro filtros. Si combinas varios, el mensaje debe
-cumplirlos todos. Por ejemplo, `/admin limpiar texto:spoiler bots:No revisar:300`.
+Indica al menos un filtro. Si combinas varios, el mensaje debe cumplirlos todos.
+Por ejemplo, `/admin limpiar texto:spoiler bots:No revisar:300`. Usa `autor` o
+`referencia_autor` para filtrar por autor.
 
 Arturo y quien ejecuta el comando necesitan **Ver canal**, **Leer historial de
 mensajes** y **Gestionar mensajes** en el canal elegido. Para `texto` o `adjuntos`,

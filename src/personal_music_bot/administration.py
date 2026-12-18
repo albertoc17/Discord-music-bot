@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import timedelta
@@ -18,6 +19,14 @@ CONTENT_REQUIRED = (
     "Para filtrar por texto o adjuntos, activa **Message Content Intent** "
     "en la sección **Bot** del Discord Developer Portal."
 )
+AUTHOR_REFERENCE = re.compile(
+    r"(?:https://(?:(?:www|canary|ptb)\.)?discord(?:app)?\.com/channels/"
+    r"(?P<guild>[0-9]{1,20})/(?P<channel>[0-9]{1,20})/)?(?P<id>[0-9]{1,20})"
+)
+
+
+class InvalidAuthorReference(ValueError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -51,6 +60,30 @@ def cleanup_permission_error(
     return None
 
 
+async def author_from_reference(channel: discord.TextChannel, reference: str) -> int:
+    match = AUTHOR_REFERENCE.fullmatch(reference.strip())
+    if match is None:
+        raise InvalidAuthorReference(
+            "Pega un enlace de mensaje del canal elegido o el ID del autor."
+        )
+    reference_id = int(match["id"])
+    if not 0 < reference_id < 2**64:
+        raise InvalidAuthorReference("El identificador de Discord no es válido.")
+    if match["channel"] is None:
+        return reference_id
+    if (int(match["guild"]), int(match["channel"])) != (channel.guild.id, channel.id):
+        raise InvalidAuthorReference(
+            "El enlace debe ser de un mensaje del canal que vas a limpiar."
+        )
+    try:
+        message = await channel.fetch_message(reference_id)
+    except discord.NotFound as error:
+        raise InvalidAuthorReference(
+            "Ese mensaje ya no está disponible. Usa otro enlace o el ID del autor."
+        ) from error
+    return message.author.id
+
+
 @app_commands.guild_only()
 @app_commands.default_permissions(manage_messages=True)
 class Administration(
@@ -73,6 +106,7 @@ class Administration(
     @app_commands.describe(
         texto="Texto literal que debe aparecer en el mensaje, sin distinguir mayúsculas",
         autor="Usuario que escribió el mensaje",
+        referencia_autor="Enlace a un mensaje del autor en este canal o su ID de usuario",
         bots="Sí para mensajes de bots, No para mensajes de personas",
         adjuntos="Sí para mensajes con archivos adjuntos, No para mensajes sin adjuntos",
         canal="Canal de texto que quieres limpiar. Por defecto, el canal actual",
@@ -84,6 +118,7 @@ class Administration(
         interaction: discord.Interaction,
         texto: app_commands.Range[str, 1, 200] | None = None,
         autor: discord.User | None = None,
+        referencia_autor: app_commands.Range[str, 1, 256] | None = None,
         bots: bool | None = None,
         adjuntos: bool | None = None,
         canal: discord.TextChannel | None = None,
@@ -100,16 +135,26 @@ class Administration(
             return
 
         text = texto.strip().casefold() if texto is not None else None
-        if text == "" or all(value is None for value in (text, autor, bots, adjuntos)):
+        filters = (text, autor, referencia_autor, bots, adjuntos)
+        if text == "" or all(value is None for value in filters):
             await interaction.response.send_message(
-                "Indica al menos un filtro válido entre `texto`, `autor`, `bots` y `adjuntos`.",
+                "Indica un filtro como `texto`, `autor`, `referencia_autor`, `bots` o `adjuntos`.",
+                ephemeral=True,
+            )
+            return
+        if autor is not None and referencia_autor is not None:
+            await interaction.response.send_message(
+                "Elige solo una opción para indicar el autor, `autor` o `referencia_autor`.",
                 ephemeral=True,
             )
             return
 
-        query = MessageQuery(text, autor.id if autor else None, bots, adjuntos)
         await interaction.response.defer(ephemeral=True)
         try:
+            author_id = autor.id if autor else None
+            if referencia_autor is not None:
+                author_id = await author_from_reference(channel, referencia_autor)
+            query = MessageQuery(text, author_id, bots, adjuntos)
             if not await self.can_read_content(query):
                 await interaction.edit_original_response(content=CONTENT_REQUIRED)
                 return
@@ -119,6 +164,9 @@ class Administration(
                 scanned += 1
                 if query.matches(message):
                     matches.append(message)
+        except InvalidAuthorReference as error:
+            await interaction.edit_original_response(content=str(error))
+            return
         except discord.HTTPException:
             logger.warning("No se pudo leer el historial del canal %s", channel.id, exc_info=True)
             await interaction.edit_original_response(
@@ -261,6 +309,8 @@ class CleanupPreview(discord.ui.View):
             self.admin.cleaning_channels.remove(self.channel_id)
 
         logger.info("Limpieza de %s por %s: %s", channel.id, interaction.user.id, processed)
+        if self.query.author_id is not None:
+            result += f"\nPara repetir el filtro, usa `referencia_autor:{self.query.author_id}`."
         await interaction.edit_original_response(
             content=result, allowed_mentions=discord.AllowedMentions.none()
         )
