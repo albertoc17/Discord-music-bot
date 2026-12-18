@@ -92,6 +92,10 @@ el número de coincidencias y enlaces a hasta cinco mensajes. Para borrar la
 selección, pulsa **Confirmar borrado** dentro de 60 segundos. Los mensajes
 fijados y los mensajes de sistema se conservan.
 
+Durante el borrado, Arturo indica cuántos mensajes se han procesado. Discord
+permite borrar en bloque los mensajes recientes. Los mensajes de más de 14 días
+se borran uno por uno y pueden tardar más.
+
 - `texto` busca una frase literal sin distinguir mayúsculas.
 - `autor` selecciona a quien escribió el mensaje.
 - `referencia_autor` acepta el enlace a un mensaje del autor en el canal elegido

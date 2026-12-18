@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from contextlib import suppress
@@ -23,6 +24,8 @@ AUTHOR_REFERENCE = re.compile(
     r"(?:https://(?:(?:www|canary|ptb)\.)?discord(?:app)?\.com/channels/"
     r"(?P<guild>[0-9]{1,20})/(?P<channel>[0-9]{1,20})/)?(?P<id>[0-9]{1,20})"
 )
+CLEANUP_TIMEOUT = 12 * 60
+PROGRESS_INTERVAL = 5
 
 
 class InvalidAuthorReference(ValueError):
@@ -238,6 +241,17 @@ class CleanupPreview(discord.ui.View):
         self.stop()
         await interaction.response.edit_message(content="Limpieza cancelada.", view=None)
 
+    async def show_progress(
+        self, interaction: discord.Interaction, processed: int, total: int, *, individual: bool
+    ) -> None:
+        content = (
+            f"Limpieza en curso. Discord aceptó el borrado de **{processed} de {total}** mensajes."
+        )
+        if individual:
+            content += "\nDiscord borra los mensajes antiguos uno por uno. Esto puede tardar."
+        with suppress(discord.HTTPException):
+            await interaction.edit_original_response(content=content)
+
     @discord.ui.button(label="Confirmar borrado", style=discord.ButtonStyle.danger)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if self.is_finished():
@@ -264,36 +278,56 @@ class CleanupPreview(discord.ui.View):
         processed = 0
         try:
             await interaction.response.edit_message(content="Comprobando coincidencias…", view=None)
-            if not await self.admin.can_read_content(self.query):
-                await interaction.edit_original_response(content=CONTENT_REQUIRED)
-                return
+            # Leave time to report the result before the Discord interaction token expires.
+            async with asyncio.timeout(CLEANUP_TIMEOUT):
+                if not await self.admin.can_read_content(self.query):
+                    await interaction.edit_original_response(content=CONTENT_REQUIRED)
+                    return
 
-            # Reread the selected range to catch edits, pins and deletes since the preview.
-            before = discord.Object(id=max(self.message_ids) + 1)
-            matches = [
-                message
-                async for message in channel.history(
-                    before=before, limit=self.history_limit, oldest_first=False
-                )
-                if message.id in self.message_ids and self.query.matches(message)
-            ]
-            cutoff = discord.utils.utcnow() - timedelta(days=14) + timedelta(minutes=1)
-            recent = [message for message in matches if message.created_at > cutoff]
-            if len(recent) > 1:
-                await channel.delete_messages(
-                    recent, reason=f"/admin limpiar solicitado por {interaction.user.id}"
-                )
-                processed = len(recent)
+                # Reread the selected range to catch edits, pins and deletes since the preview.
+                before = discord.Object(id=max(self.message_ids) + 1)
+                matches = [
+                    message
+                    async for message in channel.history(
+                        before=before, limit=self.history_limit, oldest_first=False
+                    )
+                    if message.id in self.message_ids and self.query.matches(message)
+                ]
+                cutoff = discord.utils.utcnow() - timedelta(days=14) + timedelta(minutes=1)
+                recent = [message for message in matches if message.created_at > cutoff]
+                individual = len(recent) < len(matches)
+                if matches:
+                    await self.show_progress(
+                        interaction, processed, len(matches), individual=individual
+                    )
+                if len(recent) > 1:
+                    await channel.delete_messages(
+                        recent, reason=f"/admin limpiar solicitado por {interaction.user.id}"
+                    )
+                    processed = len(recent)
 
-            for message in matches[processed:]:
-                try:
-                    await message.delete()
-                except discord.NotFound as error:
-                    if error.code != 10008:  # Unknown Message
-                        raise
-                else:
-                    processed += 1
-        except discord.HTTPException:
+                loop = asyncio.get_running_loop()
+                next_progress = loop.time()
+                for message in matches[processed:]:
+                    if processed and loop.time() >= next_progress:
+                        await self.show_progress(
+                            interaction, processed, len(matches), individual=individual
+                        )
+                        next_progress = loop.time() + PROGRESS_INTERVAL
+                    try:
+                        await message.delete()
+                    except discord.NotFound as error:
+                        if error.code != 10008:  # Unknown Message
+                            raise
+                    else:
+                        processed += 1
+        except TimeoutError:
+            logger.warning("Se agotó el tiempo de limpieza del canal %s", channel.id)
+            result = (
+                f"Se agotó el tiempo de limpieza. Discord aceptó el borrado de **{processed}** "
+                "mensajes. Ejecuta `/admin limpiar` para revisar los que queden."
+            )
+        except (discord.HTTPException, discord.RateLimited):
             logger.warning("Falló la limpieza del canal %s", channel.id, exc_info=True)
             result = (
                 "La limpieza se interrumpió. Discord aceptó el borrado de "

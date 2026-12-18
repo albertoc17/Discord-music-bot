@@ -1,3 +1,4 @@
+import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -5,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 import discord
 import pytest
 
+from personal_music_bot import administration
 from personal_music_bot.administration import Administration
 from personal_music_bot.bot import create_bot
 from personal_music_bot.config import Settings
@@ -181,3 +183,25 @@ async def test_author_reference_must_link_to_the_selected_channel(cleanup) -> No
     assert "del canal que vas a limpiar" in (
         interaction.edit_original_response.call_args.kwargs["content"]
     )
+
+
+async def test_slow_deletion_reports_progress_and_times_out(cleanup, monkeypatch) -> None:
+    admin, interaction, channel, _ = cleanup
+    older = message(13, days_old=20)
+    waiting = message(12, days_old=20, delete=AsyncMock(side_effect=asyncio.Event().wait))
+    channel.history = Mock(side_effect=[history(older, waiting), history(older, waiting)])
+    await admin.clean.callback(admin, interaction, autor=SimpleNamespace(id=4))
+    view = interaction.edit_original_response.call_args.kwargs["view"]
+    monkeypatch.setattr(administration, "CLEANUP_TIMEOUT", 0.05)
+
+    await view.confirm.callback(interaction)
+
+    older.delete.assert_awaited_once()
+    waiting.delete.assert_awaited_once()
+    assert channel.id not in admin.cleaning_channels
+    edits = interaction.edit_original_response.call_args_list
+    responses = [call.kwargs["content"] for call in edits]
+    assert "uno por uno" in responses[1]
+    assert "**1 de 2**" in responses[2]
+    assert "Se agotó el tiempo" in responses[3]
+    assert "**1** mensajes" in responses[3]
