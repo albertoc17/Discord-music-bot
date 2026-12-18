@@ -1,0 +1,266 @@
+from __future__ import annotations
+
+import logging
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import timedelta
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+logger = logging.getLogger(__name__)
+
+CLEANUP_PERMISSIONS = discord.Permissions(
+    view_channel=True, read_message_history=True, manage_messages=True
+)
+CONTENT_REQUIRED = (
+    "Para filtrar por texto o adjuntos, activa **Message Content Intent** "
+    "en la sección **Bot** del Discord Developer Portal."
+)
+
+
+@dataclass(frozen=True)
+class MessageQuery:
+    text: str | None
+    author_id: int | None
+    bots: bool | None
+    attachments: bool | None
+
+    def matches(self, message: discord.Message) -> bool:
+        return (
+            not message.pinned
+            and not message.is_system()
+            and (self.text is None or self.text in message.content.casefold())
+            and (self.author_id is None or self.author_id == message.author.id)
+            and (self.bots is None or self.bots == message.author.bot)
+            and (self.attachments is None or self.attachments == bool(message.attachments))
+        )
+
+
+def cleanup_permission_error(
+    interaction: discord.Interaction, channel: discord.TextChannel
+) -> str | None:
+    if not isinstance(interaction.user, discord.Member) or interaction.guild_id != channel.guild.id:
+        return "La limpieza solo funciona en canales de texto de este servidor."
+    if not CLEANUP_PERMISSIONS.is_subset(channel.permissions_for(interaction.user)):
+        return "Necesitas ver el canal, leer el historial y gestionar mensajes en el canal elegido."
+    bot_member = channel.guild.me
+    if bot_member is None or not CLEANUP_PERMISSIONS.is_subset(channel.permissions_for(bot_member)):
+        return "Arturo necesita ver el canal, leer el historial y gestionar mensajes en ese canal."
+    return None
+
+
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_messages=True)
+class Administration(
+    commands.GroupCog, group_name="admin", group_description="Administración del servidor"
+):
+    def __init__(self, bot: commands.Bot) -> None:
+        self.bot = bot
+        self.cleaning_channels: set[int] = set()
+
+    async def can_read_content(self, query: MessageQuery) -> bool:
+        if query.text is None and query.attachments is None:
+            return True
+        # REST access depends on the current application flags, not the Gateway configuration.
+        flags = (await self.bot.application_info()).flags
+        return flags.gateway_message_content or flags.gateway_message_content_limited
+
+    @app_commands.command(
+        name="limpiar", description="Busca mensajes y permite confirmar su borrado"
+    )
+    @app_commands.describe(
+        texto="Texto literal que debe aparecer en el mensaje, sin distinguir mayúsculas",
+        autor="Usuario que escribió el mensaje",
+        bots="Sí para mensajes de bots, No para mensajes de personas",
+        adjuntos="Sí para mensajes con archivos adjuntos, No para mensajes sin adjuntos",
+        canal="Canal de texto que quieres limpiar. Por defecto, el canal actual",
+        revisar="Cantidad de mensajes recientes que se revisarán. Por defecto, 100",
+        maximo="Cantidad máxima de coincidencias que se podrán borrar. Por defecto, 100",
+    )
+    async def clean(
+        self,
+        interaction: discord.Interaction,
+        texto: app_commands.Range[str, 1, 200] | None = None,
+        autor: discord.User | None = None,
+        bots: bool | None = None,
+        adjuntos: bool | None = None,
+        canal: discord.TextChannel | None = None,
+        revisar: app_commands.Range[int, 1, 1000] = 100,
+        maximo: app_commands.Range[int, 1, 100] = 100,
+    ) -> None:
+        channel = canal or interaction.channel
+        if not isinstance(channel, discord.TextChannel):
+            await interaction.response.send_message("Elige un canal de texto.", ephemeral=True)
+            return
+        error = cleanup_permission_error(interaction, channel)
+        if error:
+            await interaction.response.send_message(error, ephemeral=True)
+            return
+
+        text = texto.strip().casefold() if texto is not None else None
+        if text == "" or all(value is None for value in (text, autor, bots, adjuntos)):
+            await interaction.response.send_message(
+                "Indica al menos un filtro válido entre `texto`, `autor`, `bots` y `adjuntos`.",
+                ephemeral=True,
+            )
+            return
+
+        query = MessageQuery(text, autor.id if autor else None, bots, adjuntos)
+        await interaction.response.defer(ephemeral=True)
+        try:
+            if not await self.can_read_content(query):
+                await interaction.edit_original_response(content=CONTENT_REQUIRED)
+                return
+            matches = []
+            scanned = 0
+            async for message in channel.history(limit=revisar, oldest_first=False):
+                scanned += 1
+                if query.matches(message):
+                    matches.append(message)
+        except discord.HTTPException:
+            logger.warning("No se pudo leer el historial del canal %s", channel.id, exc_info=True)
+            await interaction.edit_original_response(
+                content="Discord no permitió revisar el historial."
+            )
+            return
+
+        summary = (
+            f"En {channel.mention} revisé **{scanned}** mensajes y encontré "
+            f"**{len(matches)}** coincidencias."
+        )
+        if not matches:
+            await interaction.edit_original_response(content=summary)
+            return
+
+        selected = matches[:maximo]
+        examples = " · ".join(
+            f"[Mensaje {index}]({message.jump_url})"
+            for index, message in enumerate(selected[:5], start=1)
+        )
+        view = CleanupPreview(self, interaction, channel.id, query, selected, revisar)
+        await interaction.edit_original_response(
+            content=(
+                f"{summary}\nSe borrarán hasta **{len(selected)}** mensajes, empezando por los "
+                f"más recientes. Los fijados se conservan.\n{examples}\n"
+                "La confirmación vence en 60 segundos."
+            ),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+
+class CleanupPreview(discord.ui.View):
+    def __init__(
+        self,
+        admin: Administration,
+        preview: discord.Interaction,
+        channel_id: int,
+        query: MessageQuery,
+        selected: list[discord.Message],
+        history_limit: int,
+    ) -> None:
+        super().__init__(timeout=60)
+        self.admin = admin
+        self.preview = preview
+        self.channel_id = channel_id
+        self.query = query
+        self.message_ids = {message.id for message in selected}
+        self.history_limit = history_limit
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.preview.user.id and not self.is_finished():
+            return True
+        await interaction.response.send_message(
+            "Esta confirmación ya no está disponible para ti.", ephemeral=True
+        )
+        return False
+
+    async def on_timeout(self) -> None:
+        with suppress(discord.HTTPException):
+            await self.preview.edit_original_response(
+                content="La confirmación expiró. Vuelve a ejecutar `/admin limpiar`.", view=None
+            )
+
+    @discord.ui.button(label="Cancelar", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if self.is_finished():
+            return
+        self.stop()
+        await interaction.response.edit_message(content="Limpieza cancelada.", view=None)
+
+    @discord.ui.button(label="Confirmar borrado", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if self.is_finished():
+            return
+        channel = interaction.guild.get_channel(self.channel_id) if interaction.guild else None
+        if not isinstance(channel, discord.TextChannel):
+            await interaction.response.send_message(
+                "El canal ya no está disponible.", ephemeral=True
+            )
+            return
+        error = cleanup_permission_error(interaction, channel)
+        if error:
+            await interaction.response.send_message(error, ephemeral=True)
+            return
+        if self.channel_id in self.admin.cleaning_channels:
+            await interaction.response.send_message(
+                "Ya hay una limpieza en este canal. Intenta confirmar de nuevo en unos segundos.",
+                ephemeral=True,
+            )
+            return
+
+        self.admin.cleaning_channels.add(self.channel_id)
+        self.stop()
+        processed = 0
+        try:
+            await interaction.response.edit_message(content="Comprobando coincidencias…", view=None)
+            if not await self.admin.can_read_content(self.query):
+                await interaction.edit_original_response(content=CONTENT_REQUIRED)
+                return
+
+            # Reread the selected range to catch edits, pins and deletes since the preview.
+            before = discord.Object(id=max(self.message_ids) + 1)
+            matches = [
+                message
+                async for message in channel.history(
+                    before=before, limit=self.history_limit, oldest_first=False
+                )
+                if message.id in self.message_ids and self.query.matches(message)
+            ]
+            cutoff = discord.utils.utcnow() - timedelta(days=14) + timedelta(minutes=1)
+            recent = [message for message in matches if message.created_at > cutoff]
+            if len(recent) > 1:
+                await channel.delete_messages(
+                    recent, reason=f"/admin limpiar solicitado por {interaction.user.id}"
+                )
+                processed = len(recent)
+
+            for message in matches[processed:]:
+                try:
+                    await message.delete()
+                except discord.NotFound as error:
+                    if error.code != 10008:  # Unknown Message
+                        raise
+                else:
+                    processed += 1
+        except discord.HTTPException:
+            logger.warning("Falló la limpieza del canal %s", channel.id, exc_info=True)
+            result = (
+                "La limpieza se interrumpió. Discord aceptó el borrado de "
+                f"**{processed}** mensajes."
+            )
+        else:
+            skipped = len(self.message_ids) - processed
+            result = (
+                f"Limpieza terminada en {channel.mention}. Discord aceptó el borrado de "
+                f"**{processed}** mensajes. **{skipped}** dejaron de coincidir o ya no estaban."
+            )
+        finally:
+            self.admin.cleaning_channels.remove(self.channel_id)
+
+        logger.info("Limpieza de %s por %s: %s", channel.id, interaction.user.id, processed)
+        await interaction.edit_original_response(
+            content=result, allowed_mentions=discord.AllowedMentions.none()
+        )

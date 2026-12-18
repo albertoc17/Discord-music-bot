@@ -5,6 +5,7 @@ import logging
 import discord
 from discord.ext import commands
 
+from personal_music_bot.administration import Administration
 from personal_music_bot.channel_checks import MusicChannelCommandTree
 from personal_music_bot.config import Settings
 from personal_music_bot.music import Music
@@ -29,6 +30,7 @@ class PersonalAssistantBot(commands.Bot):
         await self.add_cog(Music(self, self.settings))
         await self.add_cog(Sports(self))
         await self.add_cog(SystemStatus(self))
+        await self.add_cog(Administration(self))
         if self.settings.guild_id:
             guild = discord.Object(id=self.settings.guild_id)
             self.tree.copy_global_to(guild=guild)

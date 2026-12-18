@@ -25,7 +25,8 @@ Responde con distintas frases chilenas mientras busca, agrega y reproduce temas.
    `applications.commands`.
 5. Concede solamente **View Channels**, **Send Messages**, **Connect**, **Speak**
    y **Set Voice Channel Status**. Copia el enlace de instalacion, abrelo y
-   elige tu servidor.
+   elige tu servidor. Para usar la limpieza de mensajes, revisa también los
+   permisos indicados en [Administración](#administración).
 6. En Discord, activa **Ajustes de usuario > Avanzado > Modo desarrollador**.
    Haz clic derecho sobre tu servidor, selecciona **Copiar ID del servidor** y
    guardalo en `DISCORD_GUILD_ID` dentro de `.env`.
@@ -79,10 +80,32 @@ Los comandos deportivos se pueden usar desde cualquier canal de texto.
   entre 1 y 47 cm y una talla según el resultado. Cada uso hace un nuevo sorteo.
 
 `/cuantomemide` se puede usar en cualquier canal de texto del servidor.
-Los demás comandos y botones de Arturo funcionan solo en el canal de texto
+Los comandos y botones de música de Arturo funcionan en el canal de texto
 llamado exactamente `musica`. En otros canales responde con una puteada chilena
 al azar indicando que uses `#musica`, sin ejecutar la acción. Los hilos y los
 mensajes privados tampoco están habilitados.
+
+### Administración
+
+`/admin limpiar` revisa un canal de texto y muestra una vista previa privada con
+el número de coincidencias y enlaces a hasta cinco mensajes. Para borrar la
+selección, pulsa **Confirmar borrado** dentro de 60 segundos. Los mensajes
+fijados y los mensajes de sistema se conservan.
+
+- `texto` busca una frase literal sin distinguir mayúsculas.
+- `autor` selecciona a quien escribió el mensaje.
+- `bots` y `adjuntos` permiten elegir **Sí** o **No**.
+- `canal` permite elegir otro canal de texto. Por defecto se usa el actual.
+- `revisar` define cuántos mensajes recientes buscar, entre 1 y 1000 (100 por defecto).
+- `maximo` limita el borrado a entre 1 y 100 coincidencias (100 por defecto).
+
+Indica al menos uno de los cuatro filtros. Si combinas varios, el mensaje debe
+cumplirlos todos. Por ejemplo, `/admin limpiar texto:spoiler bots:No revisar:300`.
+
+Arturo y quien ejecuta el comando necesitan **Ver canal**, **Leer historial de
+mensajes** y **Gestionar mensajes** en el canal elegido. Para `texto` o `adjuntos`,
+activa **Message Content Intent** en la sección **Bot** del [Discord Developer
+Portal](https://discord.com/developers/applications).
 
 ### Música
 - `/play [búsqueda]`: busca o agrega una canción, URL o playlist a la cola.

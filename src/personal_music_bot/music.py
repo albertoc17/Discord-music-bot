@@ -659,7 +659,7 @@ class Music(commands.Cog):
     async def help_command(self, interaction: discord.Interaction) -> None:
         embed = discord.Embed(
             title="🎛️ Comandos disponibles - King Arturo",
-            description="Lista de todos los comandos del bot de música",
+            description="Lista de todos los comandos de Arturo",
             color=discord.Color.blurple(),
         )
         
@@ -695,6 +695,9 @@ class Music(commands.Cog):
                 ("/status", "Muestra la version y el consumo de recursos"),
                 ("/restart", "Reinicia el bot (solo administradores)"),
                 ("/help", "Muestra este mensaje de ayuda"),
+            ]),
+            ("🛡️ **Administración**", [
+                ("/admin limpiar", "Filtra mensajes y muestra una vista previa del borrado"),
             ]),
         ]
         
